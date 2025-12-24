@@ -6,14 +6,20 @@ import { SYSTEM_PROMPT } from "../constants";
 const N8N_WEBHOOK_URL = "https://hranjali.app.n8n.cloud/webhook/Production";
 
 export class GeminiService {
-  private ai: GoogleGenAI;
+  private ai: GoogleGenAI | null = null;
 
-  constructor() {
+  private getClient(): GoogleGenAI {
+    if (this.ai) return this.ai;
+    
     const apiKey = process.env.API_KEY;
     if (!apiKey) {
-      throw new Error("API_KEY is not defined");
+      console.warn("API_KEY not found in process.env. The app might be in a restricted environment.");
+      // We don't throw here to prevent top-level module crash, but we will fail on actual calls
+      throw new Error("Missing API Key");
     }
+    
     this.ai = new GoogleGenAI({ apiKey });
+    return this.ai;
   }
 
   /**
@@ -30,11 +36,10 @@ export class GeminiService {
       return await this.callGeminiDirect(userMessage, history);
     } catch (error) {
       console.error("Service Error:", error);
-      // Final attempt: minimal structured error response
       return {
         type: "General",
         answer: "I encountered a technical glitch connecting to our intelligence systems.",
-        explanation: "The connection to the sales backend was interrupted.",
+        explanation: "The connection to the sales backend was interrupted or the API key is invalid.",
         confidence: "Requires clarification"
       };
     }
@@ -56,14 +61,12 @@ export class GeminiService {
       });
 
       if (!response.ok) {
-        console.warn("n8n production backend returned non-ok status, falling back to Gemini.");
+        console.warn("n8n production backend returned non-ok status.");
         return null;
       }
 
       const data = await response.json();
       
-      // Handle various response formats from n8n
-      // If it's a simple string, wrap it in our UI structure
       if (typeof data === 'string') {
         return {
           type: "General",
@@ -73,8 +76,6 @@ export class GeminiService {
         };
       }
 
-      // If it already follows our schema, return as is.
-      // We assume n8n might return the direct answer in 'output' or 'answer'
       return {
         type: data.type || "General",
         answer: data.answer || data.output || data.text || "No answer provided by backend.",
@@ -90,7 +91,8 @@ export class GeminiService {
   }
 
   private async callGeminiDirect(userMessage: string, history: any[] = []) {
-    const response = await this.ai.models.generateContent({
+    const client = this.getClient();
+    const response = await client.models.generateContent({
       model: "gemini-3-flash-preview",
       contents: [
         { role: 'user', parts: [{ text: `System context: ${SYSTEM_PROMPT}` }] },
